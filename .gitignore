@@ -1,0 +1,11 @@
+vendor
+.git/
+composer.lock
+logs
+.idea
+public/media/*
+*.orig
+.scannerwork/*
+public/s3/*
+.env
+*.bak

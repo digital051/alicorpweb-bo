@@ -1,0 +1,116 @@
+name: Deploy Server Pro
+
+on:
+  push:
+    branches:
+      - pro
+  workflow_run:
+    workflows:
+      - One-Click Merge staging -> pro
+    types:
+      - completed
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+jobs:
+  deploy_production:
+    name: Deploy + Phinx Producción
+    runs-on: ubuntu-latest
+    if: >
+      (github.event_name == 'push' &&
+       !startsWith(github.event.head_commit.message, 'CI: merge staging -> pro')) ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success')
+
+    steps:
+      - name: Checkout pro
+        uses: actions/checkout@v4
+        with:
+          ref: pro
+          fetch-depth: 0
+
+      - name: Deploy PRO via SFTP
+        uses: wlixcc/SFTP-Deploy-Action@v1.2.4
+        with:
+          username: ${{ secrets.USERNAME_PRO }}
+          server: ${{ secrets.HOST_PRO }}
+          port: ${{ secrets.PORT_PRO }}
+          password: ${{ secrets.PASSWORD_PRO }}
+          local_path: './*'
+          remote_path: '/public_html'
+          sftp_only: true
+
+      - name: Ejecutar Phinx migrate en Cloudways (Producción)
+        uses: appleboy/ssh-action@v1.2.0
+        env:
+          APP_PATH_PRO: ${{ secrets.APP_PATH_PRO }}
+        with:
+          host: ${{ secrets.HOST_PRO }}
+          username: ${{ secrets.USERNAME_PRO }}
+          password: ${{ secrets.PASSWORD_PRO }}
+          port: ${{ secrets.PORT_PRO }}
+          envs: APP_PATH_PRO
+          script_stop: true
+          script: |
+            set -e
+
+            APP_DIR="$APP_PATH_PRO"
+
+            if [ -z "$APP_DIR" ]; then
+              if [ -d "$HOME/public_html" ]; then
+                APP_DIR="$HOME/public_html"
+              elif [ -d "/public_html" ]; then
+                APP_DIR="/public_html"
+              else
+                echo "No se encontró public_html. Configura el secret APP_PATH_PRO con la ruta absoluta de la aplicación."
+                exit 1
+              fi
+            fi
+
+            cd "$APP_DIR"
+
+            echo "Aplicación: $APP_DIR"
+
+            mkdir -p \
+              "$APP_DIR/database/migrations" \
+              "$APP_DIR/database/seeds"
+
+            if ! command -v composer >/dev/null 2>&1; then
+              echo "Composer no está disponible en el servidor."
+              exit 1
+            fi
+
+            # Cloudways no permite escribir directamente en $HOME.
+            # Guardamos Phinx dentro de la aplicación.
+            TOOLS_DIR="$APP_DIR/.alicorp-deploy-tools"
+            PHINX_BIN="$TOOLS_DIR/vendor/bin/phinx"
+
+            if [ ! -x "$PHINX_BIN" ]; then
+              echo "Instalando Phinx para despliegues..."
+
+              mkdir -p "$TOOLS_DIR"
+              cd "$TOOLS_DIR"
+
+              printf '%s\n' '{"require":{"robmorgan/phinx":"^0.16"}}' > composer.json
+
+              composer install \
+                --no-dev \
+                --no-interaction \
+                --prefer-dist \
+                --no-progress
+            fi
+
+            cd "$APP_DIR"
+
+            echo "Ejecutando migraciones Phinx..."
+
+            "$PHINX_BIN" migrate \
+              -c "$APP_DIR/phinx.php" \
+              -e pro
+
+            echo "Deploy Producción + Phinx migrate completado."

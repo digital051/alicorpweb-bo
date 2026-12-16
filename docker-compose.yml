@@ -1,0 +1,102 @@
+
+services:
+  app:
+    image: webdevops/php-apache:8.4
+    container_name: alicorpweb_bo_app_local
+    restart: unless-stopped
+    working_dir: /app
+    environment:
+      WEB_DOCUMENT_ROOT: /app/public
+      TZ: America/La_Paz
+      PHP_DISMOD: ioncube
+      PHP_DISPLAY_ERRORS: 1
+      PHP_MEMORY_LIMIT: 512M
+      PHP_MAX_EXECUTION_TIME: 300
+      PHP_POST_MAX_SIZE: 50M
+      PHP_UPLOAD_MAX_FILESIZE: 50M
+
+      COMPOSER_MAX_PARALLEL_HTTP: 1
+      COMPOSER_MAX_PARALLEL_PROCESSES: 1
+
+      VIRTUAL_HOST: alicorpweb-bo.local
+      VIRTUAL_PORT: 80
+
+      BO_GTM_ID: ${BO_GTM_ID:-}
+      BO_APP_ENV: ${BO_APP_ENV:-dev}
+      BO_KEY_MAILGUN: ${BO_KEY_MAILGUN:-}
+      BO_KEY_WEB_RECAPCHA: ${BO_KEY_WEB_RECAPCHA:-}
+      BO_KEY_SECRET_RECAPCHA: ${BO_KEY_SECRET_RECAPCHA:-}
+      BO_CONTACT_EMAILS: ${BO_CONTACT_EMAILS:-}
+      BO_GITHUB_OWNER: ${BO_GITHUB_OWNER:-}
+      BO_GITHUB_REPO: ${BO_GITHUB_REPO:-}
+      BO_GITHUB_TOKEN: ${BO_GITHUB_TOKEN:-}
+
+      BO_STAGING_URL: ${BO_STAGING_URL:-}
+      BO_STAGING_DB_HOST: ${BO_STAGING_DB_HOST:-}
+      BO_STAGING_DB_NAME: ${BO_STAGING_DB_NAME:-}
+      BO_STAGING_DB_USER: ${BO_STAGING_DB_USER:-}
+      BO_STAGING_DB_PASSWORD: ${BO_STAGING_DB_PASSWORD:-}
+      BO_STAGING_DB_PORT: ${BO_STAGING_DB_PORT:-}
+
+      BO_PRO_URL: ${BO_PRO_URL:-}
+      BO_PRO_DB_HOST: ${BO_PRO_DB_HOST:-}
+      BO_PRO_DB_NAME: ${BO_PRO_DB_NAME:-}
+      BO_PRO_DB_USER: ${BO_PRO_DB_USER:-}
+      BO_PRO_DB_PASSWORD: ${BO_PRO_DB_PASSWORD:-}
+      BO_PRO_DB_PORT: ${BO_PRO_DB_PORT:-}
+
+    volumes:
+      - ./:/app
+      - alicorpweb_bo_vendor:/app/vendor
+
+    networks:
+      - alicorpweb_bo_net
+      - nginx_proxy
+
+  db:
+    image: mariadb:lts
+    container_name: alicorpweb_bo_db_local
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: alicorpweb_bo
+      MYSQL_USER: alicorpweb_bo
+      MYSQL_PASSWORD: Superalicorpweb_boPass123
+      MYSQL_ROOT_PASSWORD: Rootalicorpweb_boPass123
+      TZ: America/La_Paz
+
+    volumes:
+      - alicorpweb_bo_db_data:/var/lib/mysql
+
+    networks:
+      - alicorpweb_bo_net
+
+  phpmyadmin:
+    image: phpmyadmin:latest
+    container_name: alicorpweb_bo_pma_local
+    restart: unless-stopped
+    environment:
+      PMA_HOST: db
+      PMA_USER: root
+      PMA_PASSWORD: Rootalicorpweb_boPass123
+      VIRTUAL_HOST: pma-alicorpweb-bo.local
+      VIRTUAL_PORT: 80
+      TZ: America/La_Paz
+
+    depends_on:
+      - db
+
+    networks:
+      - alicorpweb_bo_net
+      - nginx_proxy
+
+networks:
+  alicorpweb_bo_net:
+    driver: bridge
+
+  nginx_proxy:
+    external: true
+    name: nginx-proxy
+
+volumes:
+  alicorpweb_bo_db_data:
+  alicorpweb_bo_vendor:

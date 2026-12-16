@@ -1,0 +1,6 @@
+.seccion-form-ponte-contacto .form-floating .error{
+	position: relative;
+	color: var(--color-rojo);
+	    transform: none;
+    opacity: 1;
+}

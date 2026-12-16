@@ -1,0 +1,57 @@
+name: One-Click Merge dev -> staging
+
+on:
+  workflow_dispatch:
+    inputs:
+      reason:
+        description: "Deploy automático DEV -> SG"
+        required: false
+        default: "one-click deploy"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: merge-staging
+  cancel-in-progress: false
+
+jobs:
+  merge_dev_into_staging:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout (full history)
+        uses: actions/checkout@v4
+        with:
+          ref: staging
+          fetch-depth: 0
+
+      - name: Configure git
+        run: |
+          git config user.name "ci-bot"
+          git config user.email "ci-bot@users.noreply.github.com"
+
+      - name: Fetch branches
+        run: git fetch origin dev staging
+
+      - name: Merge dev into staging
+        shell: bash
+        run: |
+          set -e
+          git checkout staging
+          git reset --hard origin/staging
+
+          # Guardamos la configuración propia de staging para que un merge desde dev
+          # no cambie ENVIRONMENT=staging por ENVIRONMENT=dev.
+          cp public/config.php /tmp/alicorp-config-staging.php
+
+          git merge --no-ff origin/dev -m "CI: merge dev -> staging (by ${{ github.actor }}) - ${{ github.event.inputs.reason }}"
+
+          cp /tmp/alicorp-config-staging.php public/config.php
+          if ! git diff --quiet -- public/config.php; then
+            git add public/config.php
+            git commit --amend --no-edit
+          fi
+
+      - name: Push staging
+        run: git push origin staging

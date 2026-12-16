@@ -1,0 +1,596 @@
+name: Deploy Server Staging
+
+on:
+  push:
+    branches:
+      - staging
+
+  workflow_run:
+    workflows:
+      - One-Click Merge dev -> staging
+    types:
+      - completed
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-staging
+  cancel-in-progress: false
+
+jobs:
+  deploy_staging:
+    name: Deploy + Phinx Staging
+    runs-on: ubuntu-latest
+
+    if: >
+      (github.event_name == 'push' &&
+       !startsWith(github.event.head_commit.message, 'CI: merge dev -> staging')) ||
+      (github.event_name == 'workflow_run' &&
+       github.event.workflow_run.conclusion == 'success')
+
+    steps:
+
+      # ============================================================
+      # CHECKOUT
+      # ============================================================
+
+      - name: Checkout staging
+        uses: actions/checkout@v4
+        with:
+          ref: staging
+          fetch-depth: 0
+
+
+      # ============================================================
+      # DEPLOY SFTP
+      # ============================================================
+
+      - name: Deploy SG via SFTP
+        uses: wlixcc/SFTP-Deploy-Action@v1.2.4
+        with:
+          username: ${{ secrets.USERNAME_SG }}
+          server: ${{ secrets.HOST_SG }}
+          port: ${{ secrets.PORT_SG }}
+          password: ${{ secrets.PASSWORD_SG }}
+
+          local_path: './*'
+          remote_path: '/public_html'
+
+          sftp_only: true
+
+
+      # ============================================================
+      # PHINX MIGRATIONS
+      # ============================================================
+
+      - name: Ejecutar Phinx migrate en Cloudways (Staging)
+        uses: appleboy/ssh-action@v1.2.0
+
+        env:
+          APP_PATH_SG: ${{ secrets.APP_PATH_SG }}
+
+        with:
+          host: ${{ secrets.HOST_SG }}
+          username: ${{ secrets.USERNAME_SG }}
+          password: ${{ secrets.PASSWORD_SG }}
+          port: ${{ secrets.PORT_SG }}
+
+          envs: APP_PATH_SG
+
+          script: |
+
+            echo "========================================"
+            echo " Deploy STAGING - Alicorp"
+            echo "========================================"
+
+            APP_DIR="$APP_PATH_SG"
+
+
+            # ======================================================
+            # RESOLVER RUTA DE LA APLICACIÓN
+            # ======================================================
+
+            if [ -z "$APP_DIR" ]; then
+
+              echo ""
+              echo "APP_PATH_SG no configurado."
+              echo "Buscando aplicación..."
+
+              if [ -d "$HOME/public_html" ]; then
+
+                APP_DIR="$HOME/public_html"
+
+              elif [ -d "/public_html" ]; then
+
+                APP_DIR="/public_html"
+
+              else
+
+                echo ""
+                echo "ERROR:"
+                echo "No se encontró public_html."
+                echo ""
+                echo "Configura el secret APP_PATH_SG."
+                exit 1
+
+              fi
+
+            fi
+
+
+            echo ""
+            echo "Aplicación:"
+            echo "$APP_DIR"
+
+
+            # ======================================================
+            # VALIDAR APLICACIÓN
+            # ======================================================
+
+            if [ ! -d "$APP_DIR" ]; then
+
+              echo ""
+              echo "ERROR:"
+              echo "No existe la aplicación:"
+              echo "$APP_DIR"
+
+              exit 1
+
+            fi
+
+
+            cd "$APP_DIR" || {
+
+              echo ""
+              echo "ERROR:"
+              echo "No se pudo acceder a:"
+              echo "$APP_DIR"
+
+              exit 1
+            }
+
+
+            # ======================================================
+            # INFORMACIÓN DEL SERVIDOR
+            # ======================================================
+
+            echo ""
+            echo "----------------------------------------"
+            echo "Información del servidor"
+            echo "----------------------------------------"
+
+            echo ""
+            echo "Usuario SSH:"
+            whoami || true
+
+            echo ""
+            echo "HOME:"
+            echo "$HOME"
+
+            echo ""
+            echo "Directorio actual:"
+            pwd
+
+            echo ""
+            echo "Permisos de la aplicación:"
+            ls -ld "$APP_DIR" || true
+
+
+            # ======================================================
+            # VALIDAR ESTRUCTURA
+            # ======================================================
+
+            echo ""
+            echo "----------------------------------------"
+            echo "Validando estructura del proyecto"
+            echo "----------------------------------------"
+
+
+            if [ ! -f "$APP_DIR/phinx.php" ]; then
+
+              echo ""
+              echo "ERROR:"
+              echo "No existe:"
+              echo "$APP_DIR/phinx.php"
+
+              exit 1
+
+            fi
+
+            echo "OK: phinx.php encontrado."
+
+
+            if [ ! -d "$APP_DIR/database" ]; then
+
+              echo ""
+              echo "ERROR:"
+              echo "No existe:"
+              echo "$APP_DIR/database"
+
+              exit 1
+
+            fi
+
+            echo "OK: database encontrado."
+
+
+            if [ ! -d "$APP_DIR/database/migrations" ]; then
+
+              echo ""
+              echo "ERROR:"
+              echo "No existe:"
+              echo "$APP_DIR/database/migrations"
+
+              exit 1
+
+            fi
+
+            echo "OK: database/migrations encontrado."
+
+
+            if [ -d "$APP_DIR/database/seeds" ]; then
+
+              echo "OK: database/seeds encontrado."
+
+            else
+
+              echo "AVISO:"
+              echo "database/seeds no existe."
+              echo "No es obligatorio para ejecutar migrate."
+
+            fi
+
+
+            # ======================================================
+            # BUSCAR PHINX EN EL PROYECTO
+            # ======================================================
+
+            echo ""
+            echo "----------------------------------------"
+            echo "Buscando Phinx"
+            echo "----------------------------------------"
+
+
+            PROJECT_PHINX="$APP_DIR/vendor/bin/phinx"
+
+            echo ""
+            echo "Buscando:"
+            echo "$PROJECT_PHINX"
+
+
+            #
+            # No dejamos que una comprobación devuelva el control
+            # directamente al runner.
+            #
+
+            PHINX_FOUND="no"
+
+            if [ -f "$PROJECT_PHINX" ]; then
+
+              echo ""
+              echo "Archivo Phinx encontrado."
+
+              if [ -x "$PROJECT_PHINX" ]; then
+
+                echo "Phinx tiene permisos de ejecución."
+
+                PHINX_BIN="$PROJECT_PHINX"
+                PHINX_FOUND="yes"
+
+              else
+
+                echo "Phinx existe pero no tiene permiso executable."
+                echo "Se intentará ejecutar mediante PHP."
+
+                PHINX_BIN="php $PROJECT_PHINX"
+                PHINX_FOUND="yes"
+
+              fi
+
+            else
+
+              echo ""
+              echo "Phinx NO está instalado en vendor/bin."
+
+            fi
+
+
+            # ======================================================
+            # INSTALACIÓN AUXILIAR
+            # ======================================================
+
+            if [ "$PHINX_FOUND" = "no" ]; then
+
+              echo ""
+              echo "----------------------------------------"
+              echo "Preparando Phinx auxiliar"
+              echo "----------------------------------------"
+
+
+              # ----------------------------------------------------
+              # Comprobar PHP
+              # ----------------------------------------------------
+
+              if command -v php >/dev/null 2>&1; then
+
+                echo ""
+                echo "PHP encontrado:"
+
+                php -v | head -n 1 || true
+
+              else
+
+                echo ""
+                echo "ERROR:"
+                echo "PHP CLI no está disponible."
+
+                exit 1
+
+              fi
+
+
+              # ----------------------------------------------------
+              # Comprobar Composer
+              # ----------------------------------------------------
+
+              if command -v composer >/dev/null 2>&1; then
+
+                echo ""
+                echo "Composer encontrado:"
+
+                composer --version || true
+
+              else
+
+                echo ""
+                echo "ERROR:"
+                echo "Composer no está disponible en el servidor."
+
+                exit 1
+
+              fi
+
+
+              # ----------------------------------------------------
+              # Carpeta temporal
+              # ----------------------------------------------------
+
+              CURRENT_USER="$(whoami)"
+
+              TOOLS_DIR="/tmp/alicorp-deploy-tools-${CURRENT_USER}"
+
+              AUX_PHINX="$TOOLS_DIR/vendor/bin/phinx"
+
+
+              echo ""
+              echo "Directorio auxiliar:"
+              echo "$TOOLS_DIR"
+
+
+              mkdir -p "$TOOLS_DIR" || {
+
+                echo ""
+                echo "ERROR:"
+                echo "No se pudo crear:"
+                echo "$TOOLS_DIR"
+
+                exit 1
+              }
+
+
+              cd "$TOOLS_DIR" || {
+
+                echo ""
+                echo "ERROR:"
+                echo "No se pudo ingresar a:"
+                echo "$TOOLS_DIR"
+
+                exit 1
+              }
+
+
+              # ----------------------------------------------------
+              # Composer HOME propio
+              # ----------------------------------------------------
+
+              export COMPOSER_HOME="$TOOLS_DIR/.composer"
+              export COMPOSER_CACHE_DIR="$TOOLS_DIR/.composer/cache"
+
+
+              mkdir -p "$COMPOSER_HOME" || {
+
+                echo ""
+                echo "ERROR creando COMPOSER_HOME."
+
+                exit 1
+              }
+
+
+              mkdir -p "$COMPOSER_CACHE_DIR" || {
+
+                echo ""
+                echo "ERROR creando COMPOSER_CACHE_DIR."
+
+                exit 1
+              }
+
+
+              # ----------------------------------------------------
+              # Instalar Phinx solamente si todavía no está
+              # ----------------------------------------------------
+
+              if [ ! -f "$AUX_PHINX" ]; then
+
+                echo ""
+                echo "Instalando Phinx auxiliar..."
+
+
+                printf '%s\n' \
+                  '{"require":{"robmorgan/phinx":"^0.16"}}' \
+                  > "$TOOLS_DIR/composer.json"
+
+
+                echo ""
+                echo "composer.json creado."
+
+
+                composer install \
+                  --no-dev \
+                  --no-interaction \
+                  --prefer-dist \
+                  --no-progress \
+                  --optimize-autoloader
+
+                COMPOSER_EXIT=$?
+
+
+                if [ "$COMPOSER_EXIT" -ne 0 ]; then
+
+                  echo ""
+                  echo "ERROR:"
+                  echo "Composer install falló."
+                  echo "Código: $COMPOSER_EXIT"
+
+                  exit "$COMPOSER_EXIT"
+
+                fi
+
+              else
+
+                echo ""
+                echo "Phinx auxiliar ya está instalado."
+
+              fi
+
+
+              # ----------------------------------------------------
+              # Verificar instalación
+              # ----------------------------------------------------
+
+              if [ ! -f "$AUX_PHINX" ]; then
+
+                echo ""
+                echo "ERROR:"
+                echo "No se encontró Phinx después de instalar:"
+                echo "$AUX_PHINX"
+
+                exit 1
+
+              fi
+
+
+              PHINX_BIN="$AUX_PHINX"
+
+            fi
+
+
+            # ======================================================
+            # EJECUTAR PHINX
+            # ======================================================
+
+            cd "$APP_DIR" || exit 1
+
+
+            echo ""
+            echo "----------------------------------------"
+            echo "Phinx preparado"
+            echo "----------------------------------------"
+
+            echo ""
+            echo "PHINX:"
+            echo "$PHINX_BIN"
+
+
+            # ======================================================
+            # MOSTRAR VERSION
+            # ======================================================
+
+            echo ""
+            echo "Versión Phinx:"
+
+
+            if [ "$PHINX_BIN" = "php $PROJECT_PHINX" ]; then
+
+              php "$PROJECT_PHINX" --version
+
+              VERSION_EXIT=$?
+
+            else
+
+              "$PHINX_BIN" --version
+
+              VERSION_EXIT=$?
+
+            fi
+
+
+            if [ "$VERSION_EXIT" -ne 0 ]; then
+
+              echo ""
+              echo "ERROR:"
+              echo "No se pudo ejecutar Phinx."
+              echo "Código: $VERSION_EXIT"
+
+              exit "$VERSION_EXIT"
+
+            fi
+
+
+            # ======================================================
+            # EJECUTAR MIGRACIONES
+            # ======================================================
+
+            echo ""
+            echo "========================================"
+            echo " Ejecutando migraciones STAGING"
+            echo "========================================"
+
+
+            if [ "$PHINX_BIN" = "php $PROJECT_PHINX" ]; then
+
+              php "$PROJECT_PHINX" migrate \
+                -c "$APP_DIR/phinx.php" \
+                -e staging
+
+              MIGRATE_EXIT=$?
+
+            else
+
+              "$PHINX_BIN" migrate \
+                -c "$APP_DIR/phinx.php" \
+                -e staging
+
+              MIGRATE_EXIT=$?
+
+            fi
+
+
+            # ======================================================
+            # RESULTADO
+            # ======================================================
+
+            echo ""
+            echo "----------------------------------------"
+
+
+            if [ "$MIGRATE_EXIT" -ne 0 ]; then
+
+              echo "ERROR:"
+              echo "Phinx migrate falló."
+              echo "Código: $MIGRATE_EXIT"
+
+              exit "$MIGRATE_EXIT"
+
+            fi
+
+
+            echo ""
+            echo "Migraciones ejecutadas correctamente."
+
+            echo ""
+            echo "========================================"
+            echo " Deploy STAGING completado correctamente"
+            echo "========================================"
+
+            exit 0

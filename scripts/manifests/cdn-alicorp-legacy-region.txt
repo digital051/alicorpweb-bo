@@ -1,0 +1,2 @@
+# Objetos referenciados directamente por las vistas del proyecto.
+media/PDF/Resumen_y_Estatus_GSDP.pdf

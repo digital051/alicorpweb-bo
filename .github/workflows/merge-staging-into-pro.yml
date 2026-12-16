@@ -1,0 +1,56 @@
+name: One-Click Merge staging -> pro
+
+on:
+  workflow_dispatch:
+    inputs:
+      reason:
+        description: "Deploy automático STAGING -> PRO"
+        required: false
+        default: "one-click production deploy"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: merge-production
+  cancel-in-progress: false
+
+jobs:
+  merge_staging_into_pro:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout (full history)
+        uses: actions/checkout@v4
+        with:
+          ref: pro
+          fetch-depth: 0
+
+      - name: Configure git
+        run: |
+          git config user.name "ci-bot"
+          git config user.email "ci-bot@users.noreply.github.com"
+
+      - name: Fetch branches
+        run: git fetch origin staging pro
+
+      - name: Merge staging into pro
+        shell: bash
+        run: |
+          set -e
+          git checkout pro
+          git reset --hard origin/pro
+
+          # Conservamos la configuración propia de producción.
+          cp public/config.php /tmp/alicorp-config-pro.php
+
+          git merge --no-ff origin/staging -m "CI: merge staging -> pro (by ${{ github.actor }}) - ${{ github.event.inputs.reason }}"
+
+          cp /tmp/alicorp-config-pro.php public/config.php
+          if ! git diff --quiet -- public/config.php; then
+            git add public/config.php
+            git commit --amend --no-edit
+          fi
+
+      - name: Push pro
+        run: git push origin pro
