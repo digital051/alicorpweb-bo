@@ -6,7 +6,7 @@ if (!defined('APP_BOOTSTRAP')) {
     exit;
 }
 
-const ENVIRONMENT = 'dev';
+const ENVIRONMENT = 'staging';
 
 $LOCAL_STORAGE = [
     'public_url' => '/s3',
