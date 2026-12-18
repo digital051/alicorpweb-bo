@@ -42,20 +42,39 @@ class Login extends \Core\Controller
             } else {
                 $email = $_POST['ingresoEmail'];
                 $pass = $_POST['ingresoPassword'];
-                $recaptchaResponse = $_POST['g-recaptcha-response'];
+                $recaptchaResponse = $_POST['g-recaptcha-response'] ?? '';
 
                 // Verificar reCAPTCHA
-                if (empty($recaptchaResponse)) {
+                if (!is_string($recaptchaResponse) || trim($recaptchaResponse) === '') {
                     $msjrobot = true;
                 } else {
                     $recaptchaSecret = KEY_SECRET_RECAPCHA;
-                    $response = file_get_contents(
-                        "https://www.google.com/recaptcha/api/siteverify?secret=$recaptchaSecret&response=$recaptchaResponse"
-                    );
-                    $responseKeys = json_decode($response, true);
+                    $responseKeys = null;
+                    try {
+                        $context = stream_context_create([
+                            'http' => [
+                                'method' => 'POST',
+                                'header' => "Content-Type: application/x-www-form-urlencoded\r\n",
+                                'content' => http_build_query([
+                                    'secret' => $recaptchaSecret,
+                                    'response' => $recaptchaResponse,
+                                ]),
+                                'timeout' => 10,
+                            ],
+                        ]);
+                        $response = @file_get_contents(
+                            'https://www.google.com/recaptcha/api/siteverify', false, $context
+                        );
+                        if (is_string($response)) {
+                            $responseKeys = json_decode($response, true);
+                        }
+                    } catch (\Throwable $exception) {
+                        // Si Google no responde, no permitir el acceso.
+                        $responseKeys = null;
+                    }
 
                     // Verificar si la validación de reCAPTCHA es exitosa
-                    if (!$responseKeys['success']) {
+                    if (($responseKeys['success'] ?? false) !== true) {
                         $msjrobot = true;
                     } else {
                         // Validar las credenciales del usuario

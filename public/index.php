@@ -249,8 +249,8 @@ const FB_APP_ID = '1507633757300354';
 const DOMINIO_MARCA = 'alicorp.com.pe';
 define('KEY_MAILGUN', getenv('BO_MAILGUN') ?: '');
 
-define('KEY_WEB_RECAPCHA', getenv('BO_WEB_RECAPCHA') ?: '');
-define('KEY_SECRET_RECAPCHA', getenv('BO_SECRET_RECAPCHA') ?: '');
+const KEY_WEB_RECAPCHA ='6LdoxKEqAAAAAMFN-hlS_UE3gG0xUgJM2Ei8l3Jt';
+const KEY_SECRET_RECAPCHA ='6LdoxKEqAAAAAElELh-t-2Plfo1y1cdMpfOoXx9r';
 const PAGINACION = 15;
 const PAGINACION_ADMIN = 20;
 
